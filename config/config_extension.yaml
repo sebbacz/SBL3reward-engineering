@@ -1,4 +1,5 @@
 environment: "CartPole-v1"
-algorithm: "DQN"
+algorithm: "PPO"
 timesteps: 200000
 checkpoint_freq: 10000
+num_trials: 3

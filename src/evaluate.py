@@ -1,71 +1,145 @@
-import re
-from typing import List, Optional
-
 import gymnasium as gym
-
-from utils import get_algo_class
-
-
-def _infer_algo_from_path(model_path: str) -> Optional[str]:
-    """Infer algorithm name from the path, if possible."""
-    upper = model_path.upper()
-    for name in ("PPO", "DQN", "A2C", "SAC"):
-        if name in upper:
-            return name
-    return None
+from stable_baselines3 import PPO, DQN, A2C, SAC
+import numpy as np
+import os
 
 
-def evaluate(
-    model_path: str,
-    env_id: str,
-    algorithm: Optional[str] = None,
-    episodes: int = 10,
-    render: bool = False,
-) -> List[float]:
-    """Evaluate a trained SB3 model deterministically and return episode returns."""
+def evaluate(model_path, env_id, episodes=10, deterministic=True, render=False):
+    # Determine algorithm from model path
+    algo_name = None
+    for name in ['PPO', 'DQN', 'A2C', 'SAC']:
+        if name in model_path:
+            algo_name = name
+            break
 
-    algo_name = (algorithm or _infer_algo_from_path(model_path) or "DQN").upper()
-    Algo = get_algo_class(algo_name)
-    model = Algo.load(model_path)
+    if algo_name is None:
+        raise ValueError("Could not determine algorithm from model path")
 
-    env = gym.make(env_id, render_mode="human" if render else None)
-    returns: List[float] = []
+    # Algorithm mapping
+    algo_map = {
+        "PPO": PPO,
+        "DQN": DQN,
+        "A2C": A2C,
+        "SAC": SAC
+    }
 
-    for ep in range(int(episodes)):
-        obs, _ = env.reset()
-        terminated = truncated = False
-        ep_ret = 0.0
+    # Load model
+    algo_class = algo_map[algo_name]
+    model = algo_class.load(model_path)
 
-        while not (terminated or truncated):
-            action, _ = model.predict(obs, deterministic=True)
-            obs, reward, terminated, truncated, info = env.step(action)
-            ep_ret += float(reward)
+    # Create environment
+    if render:
+        env = gym.make(env_id, render_mode="human")
+    else:
+        env = gym.make(env_id)
 
-        returns.append(ep_ret)
+    # Evaluation metrics
+    episode_rewards = []
+    episode_lengths = []
+
+    for episode in range(episodes):
+        obs, info = env.reset()
+        done = False
+        truncated = False
+        episode_reward = 0
+        episode_length = 0
+
+        while not (done or truncated):
+            # Predict action with model (deterministic=True means no exploration)
+            action, _states = model.predict(obs, deterministic=deterministic)
+
+            # Apply action to environment
+            obs, reward, done, truncated, info = env.step(action)
+
+            episode_reward += reward
+            episode_length += 1
+
+        episode_rewards.append(episode_reward)
+        episode_lengths.append(episode_length)
+
+        print(f"Episode {episode + 1}/{episodes} - Reward: {episode_reward:.2f}, Length: {episode_length}")
 
     env.close()
-    return returns
+
+    # Calculate statistics
+    metrics = {
+        'mean_reward': np.mean(episode_rewards),
+        'std_reward': np.std(episode_rewards),
+        'mean_length': np.mean(episode_lengths),
+        'std_length': np.std(episode_lengths),
+        'min_reward': np.min(episode_rewards),
+        'max_reward': np.max(episode_rewards),
+        'all_rewards': episode_rewards,
+        'all_lengths': episode_lengths
+    }
+
+    print(f"\n{'='*50}")
+    print(f"Evaluation Results ({episodes} episodes)")
+    print(f"{'='*50}")
+    print(f"Mean Reward: {metrics['mean_reward']:.2f} ± {metrics['std_reward']:.2f}")
+    print(f"Mean Length: {metrics['mean_length']:.2f} ± {metrics['std_length']:.2f}")
+    print(f"Min Reward: {metrics['min_reward']:.2f}")
+    print(f"Max Reward: {metrics['max_reward']:.2f}")
+    print(f"{'='*50}\n")
+
+    return metrics
 
 
-if __name__ == "__main__":
+def evaluate_all_models(base_path, env_id, episodes=10):
+    """
+    Evaluate all models in a directory structure.
 
+    Args:
+        base_path: Base path containing model directories (e.g., '../results/')
+        env_id: Environment ID
+        episodes: Number of episodes per evaluation
+
+    Returns:
+        Dictionary with all evaluation results
+    """
+    results = {}
+
+    for experiment_type in ['baseline', 'custom', 'extension']:
+        exp_path = os.path.join(base_path, experiment_type)
+        if not os.path.exists(exp_path):
+            continue
+
+        results[experiment_type] = {}
+
+        # Find all model files
+        model_files = [f for f in os.listdir(exp_path) if f.endswith('.zip')]
+
+        for model_file in model_files:
+            model_path = os.path.join(exp_path, model_file.replace('.zip', ''))
+            trial_name = model_file.replace('.zip', '')
+
+            print(f"\nEvaluating {experiment_type}/{trial_name}...")
+
+            try:
+                metrics = evaluate(model_path, env_id, episodes=episodes)
+                results[experiment_type][trial_name] = metrics
+            except Exception as e:
+                print(f"Error evaluating {model_path}: {e}")
+
+    return results
+
+
+if __name__ == '__main__':
+    # Example usage
     import argparse
 
-    parser = argparse.ArgumentParser()
-    parser.add_argument("model_path")
-    parser.add_argument("env_id")
-    parser.add_argument("--algorithm", default=None)
-    parser.add_argument("--episodes", type=int, default=10)
-    parser.add_argument("--render", action="store_true")
+    parser = argparse.ArgumentParser(description='Evaluate trained RL models')
+    parser.add_argument('--model_path', type=str, help='Path to model file (without .zip)')
+    parser.add_argument('--env_id', type=str, default='CartPole-v1', help='Environment ID')
+    parser.add_argument('--episodes', type=int, default=10, help='Number of evaluation episodes')
+    parser.add_argument('--render', action='store_true', help='Render the environment')
+    parser.add_argument('--eval_all', action='store_true', help='Evaluate all models in results directory')
+
     args = parser.parse_args()
 
-    rets = evaluate(
-        model_path=args.model_path,
-        env_id=args.env_id,
-        algorithm=args.algorithm,
-        episodes=args.episodes,
-        render=args.render,
-    )
-    print(f"Episode returns: {rets}")
-    if rets:
-        print(f"Mean return: {sum(rets)/len(rets):.2f}")
+    if args.eval_all:
+        results = evaluate_all_models('../results', args.env_id, args.episodes)
+    elif args.model_path:
+        evaluate(args.model_path, args.env_id, args.episodes, render=args.render)
+    else:
+        print("Please provide either --model_path or --eval_all")

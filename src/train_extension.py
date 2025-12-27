@@ -1,78 +1,66 @@
-import os
-from typing import List
-
+from custom_env_wrapper import CustomRewardWrapper
+from stable_baselines3 import PPO, DQN, A2C, SAC
+from utils import load_config
 import gymnasium as gym
 from stable_baselines3.common.callbacks import CheckpointCallback
-from stable_baselines3.common.monitor import Monitor
-
-from custom_env_wrapper import CustomRewardWrapper
-from utils import ensure_dir, get_algo_class, load_config, trial_seeds
+import os
 
 
-def _parse_algorithms(cfg) -> List[str]:
-    """Extension config can specify one or multiple algorithms.
+def train_extension(cfg_path="../config/config_extension.yaml"):
 
-    Supported keys:
-    - algorithms: ["PPO", "A2C"]
-    - extension_algorithm: "PPO"
-    - algorithm: "DQN" (fallback)
-    """
-    if isinstance(cfg.get("algorithms"), list) and cfg["algorithms"]:
-        return [str(a) for a in cfg["algorithms"]]
-    if cfg.get("extension_algorithm"):
-        return [str(cfg["extension_algorithm"])]
-    return [str(cfg.get("algorithm", "PPO"))]
-
-
-def train_extension(cfg_path: str = "config/config_extension.yaml"):
-    """Train extension models (e.g., compare another algorithm) on the custom reward env."""
     cfg = load_config(cfg_path)
 
-    env_id = cfg.get("environment", "CartPole-v1")
-    timesteps = int(cfg.get("timesteps", 200_000))
-    checkpoint_freq = int(cfg.get("checkpoint_freq", 10_000))
-    num_trials = int(cfg.get("num_trials", 3))
-    seed_base = int(cfg.get("seed_base", 2000))
+    # Algorithm mapping
+    algo_map = {
+        "PPO": PPO,
+        "DQN": DQN,
+        "A2C": A2C,
+        "SAC": SAC
+    }
 
-    algorithms = _parse_algorithms(cfg)
+    # Create directories
+    os.makedirs(f"../results/extension", exist_ok=True)
 
-    ensure_dir("logs/extension")
-    ensure_dir("results/extension")
+    # Get number of trials from config, default to 3 if not specified
+    num_trials = cfg.get('num_trials', 3)
 
-    for algo_name in algorithms:
-        Algo = get_algo_class(algo_name)
+    for trial in range(num_trials):
+        print(f"\n{'='*50}")
+        print(f"Training Extension - Trial {trial + 1}/{num_trials}")
+        print(f"{'='*50}\n")
 
-        for trial_idx, seed in enumerate(trial_seeds(num_trials, seed_base=seed_base), start=1):
-            run_dir = ensure_dir(f"logs/extension/{algo_name}_trial{trial_idx}")
-            mon_path = os.path.join(run_dir, "monitor.csv")
+        # Create environment with custom reward wrapper
+        env = gym.make(cfg['environment'])
+        env = CustomRewardWrapper(env, cfg)
 
-            env = gym.make(env_id)
+        # Pick Algorithm
+        algo_class = algo_map[cfg['algorithm']]
 
-            if bool(cfg.get("use_custom_reward", True)):
-                env = CustomRewardWrapper(env, cfg)
-            env = Monitor(env, filename=mon_path)
-            env.reset(seed=seed)
+        # Create model with tensorboard logging
+        model = algo_class(
+            "MlpPolicy",
+            env,
+            verbose=1,
+            tensorboard_log=f"../logs/extension/{cfg['algorithm']}_trial{trial + 1}/"
+        )
 
-            model = Algo(
-                "MlpPolicy",
-                env,
-                verbose=1,
-                tensorboard_log=run_dir,
-                seed=seed,
-            )
+        # Create checkpoint callback
+        cb = CheckpointCallback(
+            save_freq=cfg["checkpoint_freq"],
+            save_path=f"../logs/extension/{cfg['algorithm']}_trial{trial + 1}/checkpoints/"
+        )
 
-            cb = CheckpointCallback(
-                save_freq=checkpoint_freq,
-                save_path=ensure_dir(os.path.join(run_dir, "checkpoints")),
-                name_prefix=f"{algo_name}_trial{trial_idx}",
-            )
+        # Train the model
+        model.learn(total_timesteps=cfg["timesteps"], callback=cb)
 
-            model.learn(total_timesteps=timesteps, callback=cb)
+        # Save final model
+        model.save(f"../results/extension/{cfg['algorithm']}_trial{trial + 1}")
 
-            out_path = os.path.join("results/extension", f"{algo_name}_trial{trial_idx}")
-            model.save(out_path)
-            env.close()
+        # Close environment
+        env.close()
+
+        print(f"\nTrial {trial + 1} completed!")
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     train_extension()

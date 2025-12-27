@@ -1,58 +1,65 @@
-import os
-
+from custom_env_wrapper import CustomRewardWrapper
+from stable_baselines3 import PPO, DQN, A2C, SAC
+from utils import load_config
 import gymnasium as gym
 from stable_baselines3.common.callbacks import CheckpointCallback
-from stable_baselines3.common.monitor import Monitor
-
-from custom_env_wrapper import CustomRewardWrapper
-from utils import ensure_dir, get_algo_class, load_config, trial_seeds
+import os
 
 
-def train_custom(cfg_path: str = "config/config_custom.yaml"):
-    """Train an agent on a custom-shaped reward."""
+def train_custom(cfg_path="../config/config_custom.yaml"):
     cfg = load_config(cfg_path)
 
-    env_id = cfg.get("environment", "CartPole-v1")
-    algo_name = cfg.get("algorithm", "DQN")
-    timesteps = int(cfg.get("timesteps", 200_000))
-    checkpoint_freq = int(cfg.get("checkpoint_freq", 10_000))
-    num_trials = int(cfg.get("num_trials", 3))
-    seed_base = int(cfg.get("seed_base", 1000))
+    # Algorithm mapping
+    algo_map = {
+        "PPO": PPO,
+        "DQN": DQN,
+        "A2C": A2C,
+        "SAC": SAC
+    }
 
-    Algo = get_algo_class(algo_name)
+    # Create directories
+    os.makedirs(f"../results/custom", exist_ok=True)
 
-    ensure_dir("logs/custom")
-    ensure_dir("results/custom")
+    # Get number of trials from config, default to 3 if not specified
+    num_trials = cfg.get('num_trials', 3)
 
-    for trial_idx, seed in enumerate(trial_seeds(num_trials, seed_base=seed_base), start=1):
-        run_dir = ensure_dir(f"logs/custom/{algo_name}_trial{trial_idx}")
-        mon_path = os.path.join(run_dir, "monitor.csv")
+    for trial in range(num_trials):
+        print(f"\n{'='*50}")
+        print(f"Training Custom Reward - Trial {trial + 1}/{num_trials}")
+        print(f"{'='*50}\n")
 
-        env = gym.make(env_id)
+        # Create environment with custom reward wrapper
+        env = gym.make(cfg['environment'])
         env = CustomRewardWrapper(env, cfg)
-        env = Monitor(env, filename=mon_path)
-        env.reset(seed=seed)
 
-        model = Algo(
+        # Pick Algorithm
+        algo_class = algo_map[cfg['algorithm']]
+
+        # Create model with tensorboard logging
+        model = algo_class(
             "MlpPolicy",
             env,
             verbose=1,
-            tensorboard_log=run_dir,
-            seed=seed,
+            tensorboard_log=f"../logs/custom/{cfg['algorithm']}_trial{trial + 1}/"
         )
 
+        # Create checkpoint callback
         cb = CheckpointCallback(
-            save_freq=checkpoint_freq,
-            save_path=ensure_dir(os.path.join(run_dir, "checkpoints")),
-            name_prefix=f"{algo_name}_trial{trial_idx}",
+            save_freq=cfg["checkpoint_freq"],
+            save_path=f"../logs/custom/{cfg['algorithm']}_trial{trial + 1}/checkpoints/"
         )
 
-        model.learn(total_timesteps=timesteps, callback=cb)
+        # Train the model
+        model.learn(total_timesteps=cfg["timesteps"], callback=cb)
 
-        out_path = os.path.join("results/custom", f"{algo_name}_trial{trial_idx}")
-        model.save(out_path)
+        # Save final model
+        model.save(f"../results/custom/{cfg['algorithm']}_trial{trial + 1}")
+
+        # Close environment
         env.close()
 
+        print(f"\nTrial {trial + 1} completed!")
 
-if __name__ == "__main__":
+
+if __name__ == '__main__':
     train_custom()
