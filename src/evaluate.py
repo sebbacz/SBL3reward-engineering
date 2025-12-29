@@ -86,17 +86,7 @@ def evaluate(model_path, env_id, episodes=10, deterministic=True, render=False):
 
 
 def evaluate_all_models(base_path, env_id, episodes=10):
-    """
-    Evaluate all models in a directory structure.
 
-    Args:
-        base_path: Base path containing model directories (e.g., '../results/')
-        env_id: Environment ID
-        episodes: Number of episodes per evaluation
-
-    Returns:
-        Dictionary with all evaluation results
-    """
     results = {}
 
     for experiment_type in ['baseline', 'custom', 'extension']:
