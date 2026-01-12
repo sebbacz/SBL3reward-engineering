@@ -1,0 +1,19 @@
+cd src
+
+# 1) install deps
+pip install -r ../requirements.txt
+
+# 2) sanity check
+python test_setup.py
+
+# 3) run all experiments (baseline, custom, extension)
+python run_all.py --train
+
+# 4) evaluate all saved models (creates summary table)
+python run_all.py --eval
+
+# 5) generate plots from TensorBoard logs
+python run_all.py --visualize
+
+# 6) show tensorboard during/after training (optional)
+tensorboard --logdir ../logs
