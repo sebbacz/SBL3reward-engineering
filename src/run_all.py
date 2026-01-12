@@ -181,7 +181,6 @@ def main():
     print("1. Check TensorBoard: tensorboard --logdir ../logs")
     print("2. Review plots in: ../plots/")
     print("3. Check summary table: ../results/summary_table.csv")
-    print("4. Write your report!")
     print("="*60 + "\n")
 
 
